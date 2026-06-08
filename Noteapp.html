@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quick-Note Application</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://pyscript.net/releases/2024.1.1/core.css">
+    <script type="module" src="https://pyscript.net/releases/2024.1.1/core.js"></script>
+</head>
+<body class="bg-gray-100 font-sans p-4 md:p-8 flex justify-center items-center min-h-screen">
+
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-5xl overflow-hidden border border-gray-200">
+        <div class="px-6 py-4 bg-slate-50 border-b border-gray-200 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <span class="text-2xl">📝</span>
+                <h1 class="text-xl font-bold text-slate-800">Quick-Note</h1>
+            </div>
+            <button class="text-gray-500 hover:text-gray-700">
+                <i class="fa-solid fa-arrow-right-from-bracket text-lg"></i>
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-6 p-6">
+            
+            <div class="md:col-span-5 flex flex-col gap-4">
+                <h2 class="text-lg font-bold text-gray-800">New Note</h2>
+                <div class="relative flex-1">
+                    <textarea id="note-input" 
+                        class="w-full h-48 p-4 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none bg-gray-50 text-gray-700 placeholder-gray-400"
+                        placeholder="Type your note here..."></textarea>
+                </div>
+                
+                <div class="flex items-center gap-3 mt-2 flex-wrap">
+                    <button id="save-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-5 rounded-xl flex items-center gap-2 shadow-sm transition-all cursor-pointer">
+                        <i class="fa-regular fa-floppy-disk"></i> Save Note
+                    </button>
+                    
+                    <div class="flex items-center gap-2 text-xs text-gray-500 font-medium">
+                        <i class="fa-solid fa-arrow-right text-gray-400"></i>
+                        <div class="flex flex-col items-center bg-gray-50 border border-gray-200 px-2 py-1 rounded-md">
+                            <i class="fa-brands fa-python text-blue-500 text-base"></i>
+                            <span>Python Backend</span>
+                        </div>
+                        <i class="fa-solid fa-arrow-right text-gray-400"></i>
+                        <div class="flex flex-col items-center bg-gray-50 border border-gray-200 px-2 py-1 rounded-md">
+                            <i class="fa-solid fa-database text-amber-600 text-base"></i>
+                            <span>Database</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="md:col-span-7 flex flex-col gap-4 border-t md:border-t-0 md:border-l border-gray-200 pt-6 md:pt-0 md:pl-6">
+                <div class="flex justify-between items-center">
+                    <h2 class="text-lg font-bold text-gray-800">Your Saved Notes</h2>
+                    <span id="note-count" class="text-sm bg-gray-100 text-gray-600 px-2.5 py-0.5 rounded-full font-medium">0 notes</span>
+                </div>
+                
+                <div id="notes-container" class="flex flex-col gap-3 max-h-[400px] overflow-y-auto pr-1">
+                    </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script type="py">
+        import sqlite3
+        from datetime import datetime
+        from pyscript import document
+        from pyodide.ffi import create_proxy
+
+        # 1. Initialize SQLite Database in-memory/browser environment
+        def init_db():
+            conn = sqlite3.connect("notes.db")
+            cursor = conn.cursor()
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    content TEXT NOT NULL,
+                    timestamp TEXT NOT NULL
+                )
+            """)
+            conn.commit()
+            conn.close()
+
+        # 2. Render notes onto the HTML user interface
+        def render_notes():
+            notes_container = document.querySelector("#notes-container")
+            notes_container.innerHTML = "" # Clear current view
+            
+            conn = sqlite3.connect("notes.db")
+            cursor = conn.cursor()
+            # Get latest entries first
+            cursor.execute("SELECT id, content, timestamp FROM notes ORDER BY id DESC")
+            rows = cursor.fetchall()
+            conn.close()
+            
+            # Update overall count indicator
+            document.querySelector("#note-count").innerText = f"{len(rows)} notes"
+            
+            if not rows:
+                notes_container.innerHTML = '<p class="text-gray-400 italic text-sm text-center py-4">No notes saved yet.</p>'
+                return
+
+            # Build HTML UI elements for each note records found
+            for row in rows:
+                note_id, content, timestamp = row
+                
+                # Create wrapper card
+                card = document.createElement("div")
+                card.className = "bg-white border border-gray-200 rounded-xl p-4 shadow-sm relative group hover:border-blue-300 transition-all"
+                
+                # Card inner structural contents
+                card.innerHTML = f"""
+                    <div class="flex justify-between items-start mb-1.5">
+                        <span class="text-xs text-gray-400 font-medium">{timestamp}</span>
+                        <div class="flex gap-2 text-gray-400">
+                            <button class="hover:text-blue-600 cursor-pointer transition-colors"><i class="fa-solid fa-pen text-sm"></i></button>
+                            <button id="del-{note_id}" class="hover:text-red-500 cursor-pointer transition-colors"><i class="fa-regular fa-trash-can text-sm"></i></button>
+                        </div>
+                    </div>
+                    <p class="text-gray-700 text-sm whitespace-pre-wrap leading-relaxed">{content}</p>
+                """
+                notes_container.appendChild(card)
+                
+                # Bind live click event specifically to our delete action button instance
+                def make_delete_handler(target_id):
+                    def handler(event):
+                        delete_note(target_id)
+                    return handler
+                    
+                del_btn = document.querySelector(f"#del-{note_id}")
+                del_btn.addEventListener("click", create_proxy(make_delete_handler(note_id)))
+
+        # 3. Request-Response Flow Simulator: Add item entry point
+        def save_note(event):
+            textarea = document.querySelector("#note-input")
+            content = textarea.value.strip()
+            
+            if not content:
+                return # Block empty submissions
+                
+            # Formatting current mock time stamp matching image reference layout style
+            now = datetime.now()
+            timestamp = now.strftime("(%b %d, %I:%M %p)")
+            
+            # Write out records execution flow
+            conn = sqlite3.connect("notes.db")
+            cursor = conn.cursor()
+            cursor.execute("INSERT INTO notes (content, timestamp) VALUES (?, ?)", (content, timestamp))
+            conn.commit()
+            conn.close()
+            
+            # Reset setup forms state and re-render system layout updates
+            textarea.value = ""
+            render_notes()
+
+        # 4. Request-Response Flow Simulator: Delete item entry point
+        def delete_note(note_id):
+            conn = sqlite3.connect("notes.db")
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+            conn.commit()
+            conn.close()
+            render_notes()
+
+        # Execution Lifecycle Startup Initialization Entry
+        init_db()
+        render_notes()
+
+        # Attach main save handler onto layout Action Trigger element
+        save_btn = document.querySelector("#save-btn")
+        save_btn.addEventListener("click", create_proxy(save_note))
+    </script>
+</body>
+</html>
